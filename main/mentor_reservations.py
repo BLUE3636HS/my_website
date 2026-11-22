@@ -14,6 +14,7 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 
 from google_calendar import GoogleCalendarError, create_mentor_event, delete_mentor_event
 from admin_management import active_admin
+from csrf import issue_csrf_token, is_valid_csrf
 from notifications import create_admin_notification, create_notification, reservation_body
 from mentor_inquiries import student_unread_counts
 
@@ -150,16 +151,11 @@ def slot_range(start_time, end_time):
 
 
 def valid_csrf(request, token, key):
-    expected = request.session.get(key, "")
-    return bool(expected and token and secrets.compare_digest(expected, token))
+    return is_valid_csrf(request, token, key)
 
 
 def csrf_token(request, key):
-    token = request.session.get(key)
-    if not token:
-        token = secrets.token_urlsafe(32)
-        request.session[key] = token
-    return token
+    return issue_csrf_token(request, key)
 
 
 def validate_range(day, start_time, end_time, *, tomorrow_only=True, max_minutes=None):

@@ -23,6 +23,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse, RedirectResponse, Response
 from starlette.datastructures import UploadFile as StarletteUploadFile
 
+from csrf import issue_csrf_token, require_csrf
 from group_reports import JST, load_version, pdf_sections
 from notifications import create_notification
 from report_header import group_context_snapshot
@@ -950,13 +951,11 @@ def build_report_review_router(database_path, templates, chat_service, image_dir
         return teacher_id, row[0], row[1]
 
     def teacher_csrf(request, value):
-        expected = request.session.get(REVIEW_CSRF_KEY, '')
-        if not expected or not isinstance(value, str) or not secrets.compare_digest(expected, value):
-            raise HTTPException(403, '画面を再読み込みしてください。')
+        require_csrf(request, value, REVIEW_CSRF_KEY)
 
     def base_context(request, teacher_id, school, role):
         return {'request': request, 'school': school, 'teacher_id': teacher_id, 'teacher_role': role,
-                'csrf_token': request.session.setdefault(REVIEW_CSRF_KEY, secrets.token_urlsafe(32))}
+                'csrf_token': issue_csrf_token(request, REVIEW_CSRF_KEY)}
 
     def student_group(session, group_id):
         if session.get('user_login') is not True or not session.get('user_id'):
@@ -984,9 +983,7 @@ def build_report_review_router(database_path, templates, chat_service, image_dir
             return submit_report(db, school, group_id, user, body.get('round_day'), body.get('attempt'))
 
     def student_csrf(request, value):
-        expected = request.session.get('tekne_chat_csrf', '')
-        if not expected or not isinstance(value, str) or not secrets.compare_digest(expected, value):
-            raise HTTPException(403, '画面を再読み込みしてください。')
+        require_csrf(request, value, 'tekne_chat_csrf')
 
     def file_response(path, filename, media_type, disposition):
         return FileResponse(path, media_type=media_type, filename=filename, content_disposition_type=disposition,

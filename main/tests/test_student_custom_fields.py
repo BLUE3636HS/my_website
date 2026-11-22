@@ -20,8 +20,10 @@ class CustomFieldTests(unittest.TestCase):
         with closing(sqlite3.connect(self.db_path)) as db:
             db.executescript("""
                 CREATE TABLE student(id TEXT, pwd TEXT, school TEXT, profile_image TEXT, name TEXT, furigana TEXT);
-                CREATE TABLE teacher(id TEXT, pwd TEXT, school TEXT);
-                INSERT INTO teacher VALUES('t1','hash','school-a'),('t2','hash','school-b');
+                CREATE TABLE teacher(id TEXT, pwd TEXT, school TEXT, role TEXT NOT NULL DEFAULT 'teacher');
+                CREATE TABLE study (id INTEGER PRIMARY KEY, name TEXT NOT NULL, time TEXT NOT NULL, submission_kind TEXT NOT NULL, chat_group_name TEXT, userid TEXT NOT NULL);
+                CREATE TABLE study_submission_member (study_id INTEGER NOT NULL, student_id_snapshot TEXT NOT NULL, position INTEGER NOT NULL);
+                INSERT INTO teacher(id,pwd,school) VALUES('t1','hash','school-a'),('t2','hash','school-b');
                 INSERT INTO student VALUES('s1','secret-hash','school-a',NULL,'佐藤花子','サトウハナコ'),('s2','hash','school-b',NULL,NULL,NULL);
             """)
             initialize_custom_fields(db)
@@ -47,8 +49,9 @@ class CustomFieldTests(unittest.TestCase):
         response = asyncio.run(main.TeacherAccountsPage(request({"teacher_login": True, "teacher_id": "t1"})))
         html = response.body.decode()
         self.assertIn("読書", html)
+        self.assertIn("<td>s1</td>", html)
         self.assertNotIn("secret-hash", html)
-        self.assertNotIn("s2", html)
+        self.assertNotIn("<td>s2</td>", html)
         with closing(sqlite3.connect(self.db_path)) as db:
             db.execute("UPDATE student_custom_field SET deleted_at='now' WHERE id=?", (field_id,))
             db.execute("INSERT INTO student_custom_field(school,label,field_type,required,options_json,created_at) VALUES('school-a','趣味','text',0,'[]','later')")

@@ -17,9 +17,12 @@ from fastapi.responses import RedirectResponse
 from starlette.requests import Request
 from mentor_reservations import initialize_mentor_tables, build_router
 from mypage_calendar import JST, calendar_reservations
+from school_features import FEATURES as STUDENT_FEATURES
+from csrf import is_valid_csrf, issue_csrf_token
 from notifications import create_notification, initialize_notification_tables, reservation_body
 
 ROOT = Path(__file__).resolve().parents[1]
+ALL_FEATURES = {key: True for key, _ in STUDENT_FEATURES}
 
 
 class CalendarTests(unittest.TestCase):
@@ -70,7 +73,7 @@ class CalendarTests(unittest.TestCase):
         self.assertFalse(any(label == 'Google Meet' for label, _ in offline_event['details']))
 
         env = Jinja2Templates(directory=str(ROOT / 'templates')).env
-        html = env.get_template('mypage.html').render(request=SimpleNamespace(url=SimpleNamespace(path='/mypage')),
+        html = env.get_template('mypage.html').render(request=SimpleNamespace(url=SimpleNamespace(path='/mypage'), session={}), student_features=ALL_FEATURES,
             calendar_events=[online_event], calendar_today='2026-09-27')
         self.assertIn('href="https://meet.google.com/abc-defg-hij"', html)
 
@@ -99,14 +102,16 @@ class CalendarTests(unittest.TestCase):
         unsafe = '</script><img src=x onerror=alert(1)>'
         self.db.execute('UPDATE equipment_reservation SET purpose=?', (unsafe,))
         # Load only the route AST: importing main would initialize the real database.
-        tree = ast.parse((ROOT / 'main.py').read_text(encoding='utf-8'))
+        tree = ast.parse((ROOT / 'mypage_routes.py').read_text(encoding='utf-8'))
         route = next(node for node in tree.body if isinstance(node, ast.AsyncFunctionDef) and node.name == 'Mypage')
         route.decorator_list = []
         events = self.events()
-        namespace = dict(Request=Request, cursor=self.db.cursor(), datetime=datetime, JST=JST,
+        namespace = dict(Request=Request, datetime=datetime,
+            ctx=SimpleNamespace(cursor=self.db.cursor(), JST=JST, DATABASE_PATH='unused',
+                templates=Jinja2Templates(directory=str(ROOT / 'templates'),
+                    context_processors=[lambda _: {'student_features': ALL_FEATURES, 'unread_notification_count': 0}])),
             closing=closing, sqlite3=SimpleNamespace(connect=lambda _: sqlite3.connect(':memory:')),
-            DATABASE_PATH='unused', calendar_reservations=lambda db, user, now: events if user == 's' else [],
-            templates=Jinja2Templates(directory=str(ROOT / 'templates')),
+            calendar_reservations=lambda db, user, now: events if user == 's' else [],
             profile_image_url=lambda _: '/static/default.png',
             mentor_csrf_token=lambda *args: 'mentor-token', reservation_csrf_token=lambda *args: 'room-token')
         exec(compile(ast.Module(body=[route], type_ignores=[]), 'main.py', 'exec'), namespace)
@@ -137,7 +142,7 @@ class CalendarTests(unittest.TestCase):
         self.db.execute("UPDATE reservation SET day='2020-01-01'")
         self.db.execute("UPDATE equipment_reservation SET returned=1")
         env = Jinja2Templates(directory=str(ROOT / 'templates')).env
-        html = env.get_template('mypage.html').render(request=SimpleNamespace(url=SimpleNamespace(path='/mypage')),
+        html = env.get_template('mypage.html').render(request=SimpleNamespace(url=SimpleNamespace(path='/mypage'), session={}), student_features=ALL_FEATURES,
             calendar_events=self.events(), calendar_today='2026-09-27')
         for event in self.events():
             card = re.search(r'<article id="detail-' + event['key'] + r'".*?</article>', html, re.S).group(0)
@@ -154,13 +159,17 @@ class CalendarTests(unittest.TestCase):
             with closing(sqlite3.connect(path)) as target:
                 self.db.backup(target)
             names = {'CancelReservation', 'CancelEquipmentReservation', 'CancelEquipmentRoomReservation', 'valid_reservation_csrf'}
-            nodes = [node for node in ast.parse((ROOT / 'main.py').read_text(encoding='utf-8')).body
-                     if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in names]
+            nodes = []
+            for module in ('mypage_routes.py', 'equipment_routes.py', 'reservation_routes.py'):
+                nodes += [node for node in ast.parse((ROOT / module).read_text(encoding='utf-8')).body
+                          if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in names]
             for node in nodes:
                 node.decorator_list = []
             namespace = dict(Request=Request, Form=Form, RedirectResponse=RedirectResponse,
-                sqlite3=sqlite3, closing=closing, DATABASE_PATH=path, datetime=datetime, JST=JST,
-                secrets=secrets, create_notification=create_notification, reservation_body=reservation_body)
+                sqlite3=sqlite3, closing=closing, datetime=datetime,
+                ctx=SimpleNamespace(DATABASE_PATH=path, JST=JST),
+                secrets=secrets, is_valid_csrf=is_valid_csrf, issue_csrf_token=issue_csrf_token,
+                create_notification=create_notification, reservation_body=reservation_body)
             exec(compile(ast.Module(body=nodes, type_ignores=[]), 'main.py', 'exec'), namespace)
             request = Request({'type': 'http', 'session': {'user_id': 's', 'mypage_reservation_csrf_token': 'token', 'mypage_mentor_csrf': 'token'}})
             mentor_cancel = next(route.endpoint for route in build_router(path, None).routes

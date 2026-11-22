@@ -10,13 +10,18 @@ from unittest.mock import patch
 
 from starlette.requests import Request
 
+import equipment_routes
 import main
+import reservation_routes
+from announcements import initialize_announcements
+from school_features import initialize_school_feature_settings
+from student_custom_fields import initialize_custom_fields
 from notifications import create_notification, create_reservation_reminders, initialize_notification_tables
 
 
 SCHEMA = """
 CREATE TABLE student (id TEXT NOT NULL, pwd TEXT NOT NULL, school TEXT NOT NULL, profile_image TEXT);
-CREATE TABLE teacher (id TEXT NOT NULL, pwd TEXT NOT NULL, school TEXT NOT NULL);
+CREATE TABLE teacher (id TEXT NOT NULL, pwd TEXT NOT NULL, school TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'teacher');
 CREATE TABLE admin (id TEXT PRIMARY KEY, pwd TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'admin', deleted_at TEXT, session_version INTEGER NOT NULL DEFAULT 0, name TEXT NOT NULL DEFAULT '');
 CREATE TABLE reservation (id INTEGER PRIMARY KEY AUTOINCREMENT, userid TEXT NOT NULL, day TEXT NOT NULL, start_time TEXT NOT NULL, end_time TEXT NOT NULL, purpose TEXT NOT NULL, people_count TEXT NOT NULL DEFAULT '1', status TEXT NOT NULL DEFAULT 'active', created_at TEXT, cancelled_at TEXT, cancelled_by_type TEXT, cancelled_by_id TEXT);
 CREATE TABLE reservation_available_slot (id INTEGER PRIMARY KEY AUTOINCREMENT, admin_id TEXT NOT NULL, day TEXT NOT NULL, start_time TEXT NOT NULL, end_time TEXT NOT NULL DEFAULT '10:30', created_at TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT '', UNIQUE(admin_id, day, start_time));
@@ -50,6 +55,10 @@ class NotificationTests(unittest.TestCase):
             db.executemany("INSERT INTO admin (id, pwd, role) VALUES (?, 'x', ?)", [
                 ("super", "super_admin"), ("admin", "admin")
             ])
+            db.commit()
+            initialize_school_feature_settings(db)
+            initialize_custom_fields(db)
+            initialize_announcements(db)
             db.commit()
         self.patch = patch.object(main, "DATABASE_PATH", self.db_path)
         self.patch.start()
@@ -314,7 +323,9 @@ class NotificationTests(unittest.TestCase):
         self.assertEqual(summary["11:00"]["reserved_people"], 5)
         self.assertEqual(summary["10:30"]["state"], "available")
         self.assertTrue(summary["10:00"]["own_reserved"])
-        self.assertFalse(summary["10:30"]["own_reserved"])
+        # 自分の予約(10:00-11:00)は 10:30 の枠にもかかる。他人の予約だけの 11:00 は自分の予約ではない
+        self.assertTrue(summary["10:30"]["own_reserved"])
+        self.assertFalse(summary["11:00"]["own_reserved"])
         availability = self.await_result(main.ReservationAvailability(
             request("/reservation/availability", {"user_login": True, "user_id": "a"}), future
         ))
@@ -346,7 +357,7 @@ class NotificationTests(unittest.TestCase):
             "admin_reservation_schedule_csrf_token": "token"
         }, "POST")
         from unittest.mock import patch as mock_patch
-        with mock_patch.object(main, "valid_reservation_csrf", return_value=True):
+        with mock_patch.object(reservation_routes, "valid_reservation_csrf", return_value=True):
             with self.assertRaises(main.HTTPException) as post_error:
                 self.await_result(main.UpdateAdminReservationSchedule(
                     post, "2030-01-02", "add", "10:00", "10:30", "token"
@@ -360,7 +371,7 @@ class NotificationTests(unittest.TestCase):
             "admin_login": True, "admin_id": "super", "admin_session_version": 0,
             "admin_reservation_schedule_csrf_token": "token"
         }, "POST")
-        with mock_patch.object(main, "valid_reservation_csrf", return_value=True):
+        with mock_patch.object(reservation_routes, "valid_reservation_csrf", return_value=True):
             added = self.await_result(main.UpdateAdminReservationSchedule(
                 admin_request, future, "add", "10:00", "11:00", "token"
             ))
@@ -395,8 +406,8 @@ class NotificationTests(unittest.TestCase):
         future = (datetime.datetime.now(main.JST).date() + datetime.timedelta(days=3)).isoformat()
         student = request("/equipment-reservation", {"user_login": True, "user_id": "a"}, "POST")
         takeout = {"id": "e1", "name": "顕微鏡", "usage_type": "takeout", "count": 2}
-        with patch.object(main, "load_equipment_catalog", return_value=[takeout]), patch.object(
-            main, "takeout_availability", return_value={"available": 2}
+        with patch.object(equipment_routes, "load_equipment_catalog", return_value=[takeout]), patch.object(
+            equipment_routes, "takeout_availability", return_value={"available": 2}
         ):
             self.await_result(main.CreateEquipmentReservation(student, "e1", "", future, future, 1, "研究", ""))
         with closing(sqlite3.connect(self.db_path)) as db:
@@ -405,8 +416,8 @@ class NotificationTests(unittest.TestCase):
 
         room = {"id": "e2", "name": "レーザー", "usage_type": "in_room", "count": 1}
         slots = [{"start_time": "12:00", "end_time": "12:30", "closed": False, "available_quantity": 1}]
-        with patch.object(main, "load_equipment_catalog", return_value=[room]), patch.object(
-            main, "room_slot_availability", return_value=slots
+        with patch.object(equipment_routes, "load_equipment_catalog", return_value=[room]), patch.object(
+            equipment_routes, "room_slot_availability", return_value=slots
         ):
             self.await_result(main.CreateEquipmentRoomReservation(student, "e2", future, "12:00", "12:30", 1, "研究", ""))
         with closing(sqlite3.connect(self.db_path)) as db:

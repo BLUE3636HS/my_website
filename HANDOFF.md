@@ -10,7 +10,11 @@ Neon 版（旧 `neon_version/`）は使用しないことになり、2026-11-09 
 
 | パス | 役割 |
 | --- | --- |
-| `main/main.py` | ASGI エントリーポイント（`main:app`）。認証、ルート登録、起動時の SQLite スキーマ更新を担当。 |
+| `main/main.py` | ASGI エントリーポイント（`main:app`）。アプリ生成、認証ミドルウェア（`LoginCheckMiddleware`）、ルーター登録、定期処理。画面・API は下記の機能別モジュールに分割済みで、テストが `main.<名前>` で参照できるよう main.py から再公開している。 |
+| `main/schema.py` | 起動時の SQLite スキーマ作成・更新（`initialize_database`、設備カタログ・予約枠の初期化）。 |
+| `main/app_context.py` | 機能別モジュールが `ctx.DATABASE_PATH` / `ctx.templates` などを実行時に main から参照する窓口。テストが `patch.object(main, "DATABASE_PATH", ...)` で差し替えても反映される。 |
+| `main/csrf.py` | CSRF トークンの発行・検証（`issue_csrf_token` / `is_valid_csrf` / `require_csrf`）。セッションのキー名は画面ごとに呼び出し側が渡す。 |
+| `main/auth_routes.py`、`dashboard_routes.py`、`reservation_routes.py`、`equipment_routes.py`、`community.py`、`notification_routes.py`、`mypage_routes.py`、`teacher_routes.py`、`admin_routes.py` | main.py から分割した画面・API（ログイン/登録、ダッシュボード、部屋予約と管理者の予約枠、設備予約と設備カタログ、コミュニティ、お知らせ、生徒マイページ、先生画面、管理者の一覧・アカウント管理）。各ファイルは `router = APIRouter()` を持ち、main.py の末尾で登録する。URL・メソッドは分割前と同一。 |
 | `main/database/database.db`、`main/uploads/` | 既存データとアップロード。ローカル起動はこのデータを使う。 |
 | `main/admin_management.py`、`school_registration.py`、`school_features.py`、`student_custom_fields.py`（いずれも `main/` 配下） | 管理者権限、学校登録、学校別の機能設定、生徒の追加項目。 |
 | `main/tekne_chat.py`、`main/static/tekne_chat/chat.js` | TEKNE チャットの HTTP API、WebSocket、画面側の同期。 |
@@ -60,7 +64,7 @@ Neon 版の削除に伴い、以下の方針は未定。
 ## 既知の問題
 
 - `main/.test-tmp/` と `main/tmp/` にテストの残骸（DB、`.session_secret` を含む）がコミットされている。
-- 2026-11-09 時点で一部の unittest が失敗する（後発機能のテーブル・テンプレート変数にテストが未対応、Windows で一時 DB を削除できない、など）。JS テストの一部は DOM スタブが古く、`test_template_builder.cjs` は `playwright` が必要。
+- 2026-11-23 に Python の unittest（335件）と JS テストを修正し、全件通る状態にした（Windows では SQLite 接続を閉じないと一時 DB を削除できない点に注意）。`tests/test_template_builder.cjs` だけは `playwright` が必要なため通常の実行対象外。
 
 ## 作業上の制約
 

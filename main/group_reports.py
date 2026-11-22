@@ -12,6 +12,7 @@ from report_header import DEFAULT_HEADER_ITEMS, group_context_snapshot, header_t
 from study_pdf import render_study_pdf
 from study_images import normalize_study_image
 from tekne_chat import _same_origin
+from csrf import require_csrf
 
 JST = datetime.timezone(datetime.timedelta(hours=9))
 SCHEDULED_SAVED_BY = '自動保存'
@@ -190,8 +191,7 @@ def build_group_report_router(database_path, templates, chat_service, image_dir)
                         or not db.execute('SELECT 1 FROM group_report_asset_access WHERE group_id=? AND content_hash=?',(group_id,image['content_hash'])).fetchone()):
                     raise HTTPException(422,'添付画像が確認できません。')
     def csrf(request,value):
-        expected=request.session.get('tekne_chat_csrf','')
-        if not expected or not value or not secrets.compare_digest(expected,value): raise HTTPException(403,'画面を再読み込みしてください。')
+        require_csrf(request,value,'tekne_chat_csrf')
     async def broadcast(group_id,message):
         async with socket_lock: targets=list(sockets.get(group_id,{}))
         for ws in targets:

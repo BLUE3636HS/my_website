@@ -4,7 +4,7 @@ import sqlite3
 import tempfile
 import unittest
 import bcrypt
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 from fastapi import HTTPException
@@ -34,13 +34,24 @@ class MemoryUpload:
         self.content_type = content_type
 
 
+@contextmanager
+def _committing(path):
+    # sqlite3.connect() の with は接続を閉じない（Windowsで一時DBを消せない）ため、閉じるまで行う
+    db = sqlite3.connect(path)
+    try:
+        with db:
+            yield db
+    finally:
+        db.close()
+
+
 class TekneChatTests(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
         root = Path(self.temp_dir.name)
         self.database_path = root / "chat-test.db"
         self.storage_path = root / "private-chat-storage"
-        with sqlite3.connect(self.database_path) as db:
+        with _committing(self.database_path) as db:
             db.executescript("""
                 CREATE TABLE student(id TEXT NOT NULL, pwd TEXT NOT NULL, school TEXT NOT NULL);
                 CREATE TABLE registered_school(name TEXT NOT NULL UNIQUE);
@@ -68,16 +79,16 @@ class TekneChatTests(unittest.TestCase):
         return result["id"]
 
     def test_migration_adds_internal_ids_and_preserves_student_rows(self):
-        with _connect(self.database_path) as db:
+        with closing(_connect(self.database_path)) as db, db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM student").fetchone()[0], 3)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM tekne_student_identity").fetchone()[0], 3)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM tekne_school_identity").fetchone()[0], 2)
-        with sqlite3.connect(self.database_path) as db:
+        with _committing(self.database_path) as db:
             initialize_tekne_chat(db)
             self.assertEqual(db.execute("SELECT COUNT(*) FROM tekne_student_identity").fetchone()[0], 3)
 
     def test_new_student_registration_link_uses_same_school_identity(self):
-        with _connect(self.database_path) as db:
+        with closing(_connect(self.database_path)) as db, db:
             school_id = db.execute("SELECT school_id FROM tekne_student_identity WHERE login_id='student_0001'").fetchone()[0]
             db.execute("INSERT INTO student VALUES ('student_0004','hash','School A')")
             identity_id = link_student_identity(db, "student_0004", "School A")
@@ -87,7 +98,7 @@ class TekneChatTests(unittest.TestCase):
     def test_ambiguous_duplicate_id_stops_without_partial_chat_schema(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "ambiguous.db"
-            with sqlite3.connect(path) as db:
+            with _committing(path) as db:
                 db.executescript("""
                     CREATE TABLE student(id TEXT NOT NULL, pwd TEXT NOT NULL, school TEXT NOT NULL);
                     CREATE TABLE registered_school(name TEXT NOT NULL UNIQUE);
@@ -101,7 +112,7 @@ class TekneChatTests(unittest.TestCase):
     def test_unmapped_school_stops_before_chat_schema(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "unknown-school.db"
-            with sqlite3.connect(path) as db:
+            with _committing(path) as db:
                 db.executescript("""
                     CREATE TABLE student(id TEXT NOT NULL, pwd TEXT NOT NULL, school TEXT NOT NULL);
                     CREATE TABLE registered_school(name TEXT NOT NULL UNIQUE);
@@ -182,37 +193,37 @@ class TekneChatTests(unittest.TestCase):
     def test_folder_cycle_is_detected_and_other_school_cannot_open_file(self):
         group_id = self._create_group()
         folder = self.service.create_folder(self.sessions["student_0001"], group_id, "循環検出")
-        with _connect(self.database_path) as db:
+        with closing(_connect(self.database_path)) as db, db:
             db.execute("UPDATE tekne_chat_folder SET parent_id=? WHERE id=?", (folder["id"], folder["id"]))
         with self.assertRaises(HTTPException) as raised:
             self.service.list_files(self.sessions["student_0001"], group_id, folder["id"])
         self.assertEqual(raised.exception.status_code, 409)
-        with _connect(self.database_path) as db:
+        with closing(_connect(self.database_path)) as db, db:
             db.execute("UPDATE tekne_chat_folder SET parent_id=NULL WHERE id=?", (folder["id"],))
         file_message = self.service.upload_file(self.sessions["student_0001"], group_id, None, MemoryUpload("private.dat"))
         with self.assertRaises(HTTPException):
             self.service.get_file(self.sessions["student_0003"], file_message["file_id"])
 
     def test_login_id_change_keeps_immutable_identity_and_session(self):
-        with _connect(self.database_path) as db:
+        with closing(_connect(self.database_path)) as db, db:
             before = db.execute("SELECT id FROM tekne_student_identity WHERE login_id='student_0001'").fetchone()[0]
             rename_student_identity(db, "student_0001", "student_1001")
             db.execute("UPDATE student SET id='student_1001' WHERE id='student_0001'")
         session = dict(self.sessions["student_0001"], user_id="student_1001")
         self.service.create_group(session, "ID変更後")
-        with _connect(self.database_path) as db:
+        with closing(_connect(self.database_path)) as db, db:
             after = db.execute("SELECT id FROM tekne_student_identity WHERE login_id='student_1001'").fetchone()[0]
         self.assertEqual(before, after)
 
     def test_deleted_student_is_anonymized_and_cannot_access_group(self):
         group_id = self._create_group()
         message = self.service.create_message(self.sessions["student_0001"], group_id, "残す投稿")
-        with _connect(self.database_path) as db:
+        with closing(_connect(self.database_path)) as db, db:
             revoke_student_identity(db, "student_0001")
             db.execute("DELETE FROM student WHERE id='student_0001'")
         with self.assertRaises(HTTPException):
             self.service.message_history(self.sessions["student_0001"], group_id)
-        with _connect(self.database_path) as db:
+        with closing(_connect(self.database_path)) as db, db:
             stored = db.execute("SELECT * FROM tekne_chat_message WHERE id=?", (message["id"],)).fetchone()
             from tekne_chat import _response_message
             self.assertEqual(_response_message(db, stored)["sender"], "削除済みユーザー")
@@ -225,13 +236,13 @@ class TekneChatTests(unittest.TestCase):
         second = self.service.upload_file(self.sessions["student_0001"], group_id, second_folder["id"], MemoryUpload("report.pdf"))
         self.assertEqual(first["file_name"], "report.pdf")
         self.assertEqual(second["file_name"], "report (1).pdf")
-        with _connect(self.database_path) as db:
+        with closing(_connect(self.database_path)) as db, db:
             self.assertTrue(_storage_file(self.storage_path, self.service.file_record(db, first["file_id"])["object_key"]).is_file())
         listed = self.service.list_files(self.sessions["student_0001"], group_id, second_folder["id"])
         self.assertEqual(len(listed["files"]), 2)
         _, deleted = self.service.delete_folder(self.sessions["student_0001"], first_folder["id"])
         self.assertEqual(len(deleted), 2)
-        with _connect(self.database_path) as db:
+        with closing(_connect(self.database_path)) as db, db:
             with self.assertRaises(HTTPException):
                 self.service.file_record(db, first["file_id"])
 
@@ -252,14 +263,14 @@ class TekneChatTests(unittest.TestCase):
         group_id = self._create_group()
         self.service.invite(self.sessions["student_0001"], group_id, "student_0002")
         message = self.service.create_message(self.sessions["student_0002"], group_id, "管理者削除対象")
-        with _connect(self.database_path) as db:
+        with closing(_connect(self.database_path)) as db, db:
             member_id = self.service._identity(db, self.sessions["student_0002"])[0]
         self.service.admin_remove_member("admin-test-id", group_id, member_id)
         with self.assertRaises(HTTPException):
             self.service.message_history(self.sessions["student_0002"], group_id)
         _, deleted = self.service.delete_message({}, message["id"], admin_id="admin-test-id")
         self.assertTrue(deleted["deleted"])
-        with _connect(self.database_path) as db:
+        with closing(_connect(self.database_path)) as db, db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM tekne_chat_admin_audit").fetchone()[0], 2)
 
     def test_admin_group_delete_reauthenticates_and_removes_chat_data_and_storage(self):
@@ -350,14 +361,14 @@ class TekneChatTests(unittest.TestCase):
 
     def test_expired_or_revoked_chat_session_is_rejected(self):
         group_id = self._create_group()
-        with _connect(self.database_path) as db:
+        with closing(_connect(self.database_path)) as db, db:
             db.execute("UPDATE tekne_student_session SET revoked_at='now' WHERE student_id=(SELECT id FROM tekne_student_identity WHERE login_id='student_0001')")
         with self.assertRaises(HTTPException):
             self.service.message_history(self.sessions["student_0001"], group_id)
 
     def test_school_change_invalidates_existing_membership(self):
         group_id = self._create_group()
-        with _connect(self.database_path) as db:
+        with closing(_connect(self.database_path)) as db, db:
             db.execute("UPDATE student SET school='School B' WHERE id='student_0001'")
         with self.assertRaises(HTTPException):
             self.service.check_socket_membership(self.sessions["student_0001"], group_id)
@@ -377,7 +388,7 @@ class TekneChatTests(unittest.TestCase):
         second = self.service.create_message(self.sessions["student_0001"], group_id, "after reconnect")
         recovered = self.service.message_history(self.sessions["student_0001"], group_id, after_id=first["id"])
         self.assertEqual([message["id"] for message in recovered["messages"]], [second["id"]])
-        with _connect(self.database_path) as db:
+        with closing(_connect(self.database_path)) as db, db:
             db.execute("UPDATE tekne_student_session SET revoked_at='now' WHERE token_hash IS NOT NULL")
         with self.assertRaises(HTTPException):
             self.service.check_socket_membership(self.sessions["student_0001"], group_id)

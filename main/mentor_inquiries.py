@@ -13,6 +13,7 @@ from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from admin_management import active_admin
+from csrf import issue_csrf_token, is_valid_csrf
 from notifications import create_admin_notification, create_notification
 
 
@@ -86,16 +87,11 @@ def format_inquiry_time(value):
 
 
 def _csrf_token(request, key):
-    token = request.session.get(key)
-    if not token:
-        token = secrets.token_urlsafe(32)
-        request.session[key] = token
-    return token
+    return issue_csrf_token(request, key)
 
 
 def _valid_csrf(request, token, key):
-    expected = request.session.get(key, "")
-    return bool(expected and token and secrets.compare_digest(expected, token))
+    return is_valid_csrf(request, token, key)
 
 
 def _clean_body(body):

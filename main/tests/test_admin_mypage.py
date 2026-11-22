@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from types import SimpleNamespace
 
 from fastapi.templating import Jinja2Templates
 from fastapi.responses import RedirectResponse
@@ -78,14 +79,15 @@ class AdminCalendarTests(unittest.TestCase):
             path = Path(folder) / 'test.db'
             with closing(sqlite3.connect(path)) as target:
                 self.db.backup(target)
-            tree = ast.parse((ROOT / 'main.py').read_text(encoding='utf-8'))
+            tree = ast.parse((ROOT / 'admin_routes.py').read_text(encoding='utf-8'))
             route = next(n for n in tree.body if isinstance(n, ast.AsyncFunctionDef) and n.name == 'AdminMypage')
             route.decorator_list = []
-            namespace = dict(Request=Request, RedirectResponse=RedirectResponse, datetime=datetime, JST=JST,
-                closing=closing, sqlite3=sqlite3, DATABASE_PATH=path,
+            namespace = dict(Request=Request, RedirectResponse=RedirectResponse, datetime=datetime,
+                closing=closing, sqlite3=sqlite3,
+                ctx=SimpleNamespace(JST=JST, DATABASE_PATH=path,
+                    templates=Jinja2Templates(directory=str(ROOT / 'templates'))),
                 admin_calendar_reservations=admin_calendar_reservations,
-                mentor_image_url=mentor_image_url,
-                templates=Jinja2Templates(directory=str(ROOT / 'templates')))
+                mentor_image_url=mentor_image_url)
             exec(compile(ast.Module(body=[route], type_ignores=[]), 'main.py', 'exec'), namespace)
 
             def request(session):

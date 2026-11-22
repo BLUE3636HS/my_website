@@ -17,6 +17,7 @@ from studies import THEME_KEY, connect_studies, ensure_theme_field, get_template
 from report_reviews import apply_submission_days, normalize_submission_titles, submission_days
 from workspace_frames import parse_frame_key, school_frames
 from report_header import MAX_HEADER_ITEMS, header_options, save_school_header_items, school_header_items, school_header_style, validate_header_items
+from csrf import require_csrf
 
 
 class TemplateField(BaseModel):
@@ -162,9 +163,7 @@ def require_admin(request: Request):
 
 
 def check_csrf(request, value):
-    expected = request.session.get('study_template_csrf_token', '')
-    if not expected or not secrets.compare_digest(expected.encode(), value.encode()):
-        raise HTTPException(403, '画面を再読み込みしてください。')
+    require_csrf(request, value, 'study_template_csrf_token')
 
 
 def create_template_router(database_path, templates):

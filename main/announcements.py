@@ -9,6 +9,7 @@ from contextlib import closing
 from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse
 from markupsafe import Markup, escape
+from csrf import require_csrf
 
 
 JST = datetime.timezone(datetime.timedelta(hours=9))
@@ -210,9 +211,7 @@ def build_announcement_router(database_path, templates):
         return admin
 
     def check_csrf(request, token):
-        expected = request.session.get("announcement_csrf", "")
-        if not expected or not secrets.compare_digest(expected, token or ""):
-            raise HTTPException(403, "CSRFトークンが不正です。")
+        require_csrf(request, token, "announcement_csrf", "CSRFトークンが不正です。")
 
     def render(request, form=None, editing_id=None, error=None, status_code=200):
         with closing(sqlite3.connect(database_path)) as db:

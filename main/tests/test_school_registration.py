@@ -168,7 +168,7 @@ class SchoolRegistrationTests(unittest.TestCase):
             self.assertEqual(verify_school_id(db, replacement), "Old School")
 
     def test_general_registration_post_is_explicitly_unimplemented(self):
-        source = (MAIN_DIR / "main.py").read_text(encoding="utf-8")
+        source = (MAIN_DIR / "auth_routes.py").read_text(encoding="utf-8")
         tree = ast.parse(source)
         route = next(
             node for node in tree.body
@@ -181,7 +181,7 @@ class SchoolRegistrationTests(unittest.TestCase):
             def post(self, *_args, **_kwargs):
                 return lambda fn: fn
 
-        namespace = {"app": FakeApp(), "Form": lambda default=...: default, "Request": object}
+        namespace = {"router": FakeApp(), "Form": lambda default=...: default, "Request": object}
         exec(compile(ast.Module(body=[route], type_ignores=[]), "main.py", "exec"), namespace)
         response = asyncio.run(namespace["Registration"](object(), "student"))
         self.assertEqual(response, {"result": 3, "message": "未実装の機能です"})

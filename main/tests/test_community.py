@@ -8,6 +8,7 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
+import community
 import main
 
 
@@ -164,7 +165,7 @@ class CommunityRouteTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT COUNT(*) FROM community_like").fetchone()[0], 0)
 
     def test_cursor_pagination_has_no_duplicates(self):
-        with patch.object(main, "COMMUNITY_PAGE_SIZE", 2):
+        with patch.object(community, "COMMUNITY_PAGE_SIZE", 2):
             for number in range(5):
                 self.create(self.student, f"post {number}")
             first = response_json(self.await_result(main.CommunityPosts(self.student)))

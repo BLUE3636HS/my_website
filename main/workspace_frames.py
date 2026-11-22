@@ -11,6 +11,7 @@ import secrets
 from contextlib import closing
 
 from fastapi import APIRouter, HTTPException, Request
+from csrf import require_csrf
 
 FRAME_CSRF_KEY = 'workspace_frame_csrf'
 NAME_MAX = 50
@@ -265,10 +266,8 @@ def build_workspace_frame_router(database_path, templates):
         return teacher_id, row[0]
 
     def check_csrf(request, body):
-        expected = request.session.get(FRAME_CSRF_KEY, '')
         token = body.get('csrf_token') if isinstance(body, dict) else None
-        if not expected or not isinstance(token, str) or not secrets.compare_digest(expected, token):
-            raise HTTPException(403, '画面を再読み込みしてください。')
+        require_csrf(request, token, FRAME_CSRF_KEY)
 
     async def json_body(request):
         try:

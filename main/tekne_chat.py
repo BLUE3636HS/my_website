@@ -22,6 +22,7 @@ from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile, W
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 
 from workspace_frames import ensure_frame_schema, frame_in_school, parse_frame_id, school_frames, set_workspace_frame
+from csrf import issue_csrf_token, require_csrf as check_csrf_token
 
 
 MAX_MESSAGE_LENGTH = 5000
@@ -1315,16 +1316,10 @@ def build_tekne_chat_router(database_path, templates, storage_root):
     service = TekneChatService(database_path, storage_root)
 
     def csrf_token(request):
-        token = request.session.get("tekne_chat_csrf")
-        if not token:
-            token = secrets.token_urlsafe(32)
-            request.session["tekne_chat_csrf"] = token
-        return token
+        return issue_csrf_token(request, "tekne_chat_csrf")
 
     def require_csrf(request, token):
-        expected = request.session.get("tekne_chat_csrf", "")
-        if not expected or not token or not secrets.compare_digest(expected, token):
-            raise HTTPException(403, "操作を確認できませんでした。ページを再読み込みしてください。")
+        check_csrf_token(request, token, "tekne_chat_csrf", "操作を確認できませんでした。ページを再読み込みしてください。")
 
     async def require_admin(request):
         with closing(_connect(database_path)) as db:

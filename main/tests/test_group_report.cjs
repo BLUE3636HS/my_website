@@ -34,6 +34,7 @@ function setup({ personal, fetch, templateKey = 'key-1' }) {
             querySelector: () => field, createElement: () => new Element(),
         },
         CSS: { escape: value => value },
+        window: { addEventListener() {} },
         localStorage: { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) },
         WebSocket: class { constructor(url) { sockets.push(url); this.readyState = 0; } send() {} },
         location: { protocol: 'http:', host: 'test', reload: () => { reloaded += 1; } },

@@ -10,6 +10,7 @@ from pathlib import Path
 import bcrypt
 from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse
+from csrf import require_csrf
 
 JST = datetime.timezone(datetime.timedelta(hours=9))
 
@@ -126,9 +127,7 @@ def build_admin_router(database_path, templates, mentor_profile_uploads_dir=None
             headers={'Cache-Control': 'no-store'} if page == 'created' else None)
 
     def csrf(request, token):
-        expected = request.session.get('admin_management_csrf')
-        if not expected or not secrets.compare_digest(expected.encode(), token.encode()):
-            raise HTTPException(403, 'CSRFトークンが不正です。')
+        require_csrf(request, token, 'admin_management_csrf', 'CSRFトークンが不正です。')
 
     @router.get('')
     async def administrator_list(request: Request):

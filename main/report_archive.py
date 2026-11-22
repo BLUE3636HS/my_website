@@ -28,6 +28,7 @@ from report_reviews import (attempt_label, day_label, group_display_name, review
 from studies import connect_studies, theme_value
 from study_pdf import render_study_pdf
 from workspace_frames import frame_label
+from csrf import issue_csrf_token, require_csrf
 
 PER_PAGE = 50
 ZIP_LIMIT = 200
@@ -407,12 +408,10 @@ def build_report_archive_router(database_path, templates, image_dir, require_sup
         return row[0]
 
     def csrf_token(request, key=ARCHIVE_CSRF_KEY):
-        return request.session.setdefault(key, secrets.token_urlsafe(32))
+        return issue_csrf_token(request, key)
 
     def check_csrf(request, value, key=ARCHIVE_CSRF_KEY):
-        expected = request.session.get(key, '')
-        if not expected or not isinstance(value, str) or not secrets.compare_digest(expected, value):
-            raise HTTPException(403, '画面を再読み込みしてください。')
+        require_csrf(request, value, key)
 
     def list_context(request, school, base_url, filters, extra=None):
         with closing(connect_studies(database_path)) as db:

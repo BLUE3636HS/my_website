@@ -140,7 +140,7 @@ class AdminManagementTests(unittest.TestCase):
             'teacher_time': main.datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
         }
         encoded = base64.b64encode(json.dumps(session).encode())
-        cookie = TimestampSigner(self.key, salt='starlette.sessions').sign(encoded).decode()
+        cookie = TimestampSigner(self.key).sign(encoded).decode()
 
         status, _, updated_cookie = self.http(
             '/admin/login', cookie='session=' + cookie, method='POST',
@@ -149,7 +149,7 @@ class AdminManagementTests(unittest.TestCase):
 
         self.assertEqual(status, 303)
         payload = updated_cookie.removeprefix('session=')
-        signed_data = TimestampSigner(self.key, salt='starlette.sessions').unsign(payload)
+        signed_data = TimestampSigner(self.key).unsign(payload)
         restored = json.loads(base64.b64decode(signed_data))
         self.assertIs(restored['user_login'], True)
         self.assertEqual(restored['user_id'], 'student-1')
